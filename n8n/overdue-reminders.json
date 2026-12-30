@@ -1,0 +1,218 @@
+{
+  "name": "LendLoop — Daily Overdue Reminders",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node_daily_schedule",
+      "name": "Daily 9 AM Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.HMAC_SHARED_SECRET;\nif (!secret) {\n  throw new Error('HMAC_SHARED_SECRET environment variable is not configured in n8n.');\n}\n\nconst pathToSign = '/api/overdue-loans';\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.${pathToSign}`, 'utf8')\n  .digest('hex');\n\nreturn [{\n  json: {\n    timestamp,\n    signature,\n    todayIso: new Date().toISOString().slice(0, 10)\n  }\n}];"
+      },
+      "id": "node_sign_get",
+      "name": "Sign Overdue Query Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.CONVEX_SITE_URL }}/api/overdue-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node_fetch_overdue",
+      "name": "Fetch Overdue Loans from Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst loans = Array.isArray(response.overdueLoans) ? response.overdueLoans : [];\nconst todayIso = new Date().toISOString().slice(0, 10);\n\nreturn loans.map((loan) => ({\n  json: {\n    loanId: loan.loanId,\n    toolName: loan.toolName,\n    status: loan.status,\n    startDate: loan.startDate,\n    endDate: loan.endDate,\n    daysOverdue: loan.daysOverdue,\n    idempotencyKey: `${loan.loanId}:${todayIso}`\n  }\n}));"
+      },
+      "id": "node_expand_loans",
+      "name": "Prepare Idempotent Reminder Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NOTIFICATION_SINK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'lendloop.loan.overdue_reminder', loanId: $json.loanId, toolName: $json.toolName, status: $json.status, startDate: $json.startDate, endDate: $json.endDate, daysOverdue: $json.daysOverdue, idempotencyKey: $json.idempotencyKey }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node_send_reminder",
+      "name": "Send Overdue Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1140, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.HMAC_SHARED_SECRET;\nif (!secret) {\n  throw new Error('HMAC_SHARED_SECRET environment variable is not configured in n8n.');\n}\n\nconst sourceItems = $('Prepare Idempotent Reminder Items').all();\nreturn sourceItems.map((entry) => {\n  const bodyObj = {\n    loanId: entry.json.loanId,\n    idempotencyKey: entry.json.idempotencyKey,\n    status: 'sent'\n  };\n  const rawBody = JSON.stringify(bodyObj);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto\n    .createHmac('sha256', secret)\n    .update(`${timestamp}.${rawBody}`, 'utf8')\n    .digest('hex');\n\n  return {\n    json: {\n      rawBody,\n      timestamp,\n      signature,\n      loanId: entry.json.loanId,\n      idempotencyKey: entry.json.idempotencyKey\n    }\n  };\n});"
+      },
+      "id": "node_sign_writeback",
+      "name": "Sign Reminder Status Write-Back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1380, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/api/reminder-status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node_post_status",
+      "name": "Write Reminder Status to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1620, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Daily 9 AM Schedule": {
+      "main": [
+        [
+          {
+            "node": "Sign Overdue Query Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Overdue Query Request": {
+      "main": [
+        [
+          {
+            "node": "Fetch Overdue Loans from Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Overdue Loans from Convex": {
+      "main": [
+        [
+          {
+            "node": "Prepare Idempotent Reminder Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Idempotent Reminder Items": {
+      "main": [
+        [
+          {
+            "node": "Send Overdue Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Overdue Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign Reminder Status Write-Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Reminder Status Write-Back": {
+      "main": [
+        [
+          {
+            "node": "Write Reminder Status to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "LendLoop — Error Handler"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

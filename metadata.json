@@ -1,0 +1,6 @@
+{
+  "name": "LendLoop",
+  "description": "Borrow what you need. Lend what you don't. A neighborhood tool-lending board with RBAC and automated n8n workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

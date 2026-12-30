@@ -1,0 +1,76 @@
+{
+  "name": "LendLoop — Error Handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "node_error_trigger",
+      "name": "Workflow Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst execution = input.execution || {};\nconst workflow = input.workflow || {};\nconst errorObj = execution.error || {};\n\n// Structured, PII-free failure summary\nconst incident = {\n  event: 'lendloop.n8n.workflow_failed',\n  workflowId: String(workflow.id || 'unknown'),\n  workflowName: String(workflow.name || 'unknown'),\n  executionId: String(execution.id || 'unknown'),\n  failedNode: String(execution.lastNodeExecuted || 'unknown'),\n  errorMessage: String(errorObj.message || 'Unhandled workflow error'),\n  occurredAt: new Date().toISOString()\n};\n\nconsole.error('[LendLoop n8n Error Workflow]', JSON.stringify(incident));\nreturn [{ json: incident }];"
+      },
+      "id": "node_format_incident",
+      "name": "Format Structured Incident",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ERROR_ALERT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node_alert_ops",
+      "name": "Dispatch Failure Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Workflow Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Structured Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Structured Incident": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Failure Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

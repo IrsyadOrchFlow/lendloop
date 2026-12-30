@@ -1,0 +1,29 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:1.85.4
+    container_name: lendloop-n8n
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - WEBHOOK_URL=${N8N_PUBLIC_URL:-http://localhost:5678/}
+      - GENERIC_TIMEZONE=${TZ:-UTC}
+      - TZ=${TZ:-UTC}
+      # Allow Node.js built-in crypto module inside n8n Code nodes for HMAC-SHA256 verification
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+      # Enable $env access inside workflow expressions without hardcoding secrets in JSON
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # Shared workflow secrets & endpoints injected from local .env (never committed)
+      - HMAC_SHARED_SECRET=${HMAC_SHARED_SECRET}
+      - CONVEX_SITE_URL=${CONVEX_SITE_URL}
+      - NOTIFICATION_SINK_URL=${NOTIFICATION_SINK_URL}
+      - ERROR_ALERT_WEBHOOK_URL=${ERROR_ALERT_WEBHOOK_URL}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/workflows:ro
+
+volumes:
+  n8n_data:
